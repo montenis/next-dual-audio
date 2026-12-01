@@ -56,6 +56,79 @@ Finally, there are configuration examples under [examples](examples):
 
 ## Getting Started
 
+## Dual-audio fork
+
+This fork adds optional dual-audio output for use with the matching
+`ErsatzTV-legacy-dual-audio` repository. Single-audio channels keep the normal
+Next behavior. Dual-audio channels pass source stream indexes through the
+channel configuration and map each selected source stream independently.
+
+### Build from source
+
+Install Rust, Cargo, a C/C++ toolchain, `pkg-config`, OpenSSL development
+headers, and the VAAPI/Vulkan development headers. On Ubuntu/Debian:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libssl-dev \
+  libva-dev libvulkan-dev libdrm-dev
+```
+
+Install Rust with rustup if it is not already installed:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+```
+
+Build the complete workspace:
+
+```bash
+cargo build --locked --release --workspace
+```
+
+The channel executable is written to:
+
+```text
+target/release/ersatztv-channel
+```
+
+Run the pipeline tests before packaging:
+
+```bash
+cargo test --locked -p ffpipeline --lib
+cargo test --locked -p ffpipeline --tests --no-run
+```
+
+### Dual-audio configuration
+
+The matching Legacy application writes these audio settings into the Next
+channel configuration:
+
+```json
+{
+  "normalization": {
+    "audio": {
+      "tracks": 2,
+      "stream_indexes": [1, 2]
+    }
+  }
+}
+```
+
+`stream_indexes` are the source media stream indexes reported by FFprobe. The
+first value becomes output track one and the second becomes output track two.
+If the second source stream is unavailable, the first selected stream is used
+as the fallback. Omit `tracks` or set it to `1` for ordinary single-audio
+output.
+
+### Packaging with Legacy
+
+The Legacy Docker build expects the compiled executable at the repository root
+as `ersatztv-channel`. Copy the release binary there, then build the Legacy
+image from the Legacy repository. Keep the Legacy and Next repositories on
+matching commits when changing the JSON contract.
+
 ### Prerequisites
 
 - **ErsatzTV's ffmpeg build.** Use `ffmpeg` and `ffprobe` from [ErsatzTV-ffmpeg](https://github.com/ErsatzTV/ErsatzTV-ffmpeg/releases/latest), either in your `PATH` or referenced by absolute path in `channel.json`. It carries patches and fixes that this project relies on; stock or distro ffmpeg builds are not supported. The Docker image already includes it.
