@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use enum_dispatch::enum_dispatch;
@@ -20,6 +21,7 @@ pub struct InputSettings {
     /// This intentionally excludes any media source in-point.
     pub playout_offset: Duration,
     pub audio_input: ProbedInput,
+    pub audio_stream_indexes: Vec<u32>,
     pub video_input: ProbedInput,
     pub subtitle_input: Option<ProbedInput>,
     pub graphics_inputs: Vec<GraphicsInput>,
@@ -88,6 +90,40 @@ impl InputSettings {
 
     pub fn select_audio_stream(&self) -> Result<&ProbeResultAudioStream, FFPipelineError> {
         self.audio_input.select_audio_stream()
+    }
+
+    /// Selects the configured audio streams in output order. An empty index list
+    /// keeps the existing single-stream selection behavior.
+    pub fn select_audio_streams(&self) -> Result<Vec<&ProbeResultAudioStream>, FFPipelineError> {
+        if self.audio_stream_indexes.is_empty() {
+            return Ok(vec![self.select_audio_stream()?]);
+        }
+
+        let mut seen = HashSet::new();
+        let streams: Vec<&ProbeResultAudioStream> = self
+            .audio_stream_indexes
+            .iter()
+            .filter(|index| seen.insert(**index))
+            .filter_map(|index| {
+                let stream = self.audio_input.probe_result.streams.iter().find_map(|s| {
+                    matches!(s, ProbeResultStream::Audio(audio) if audio.stream_index == *index)
+                        .then_some(s)
+                });
+                match stream {
+                    Some(ProbeResultStream::Audio(audio)) => Some(audio),
+                    _ => {
+                        log::warn!("unable to locate requested audio stream with index {index}");
+                        None
+                    }
+                }
+            })
+            .collect();
+
+        if streams.is_empty() {
+            Ok(vec![self.select_audio_stream()?])
+        } else {
+            Ok(streams)
+        }
     }
 
     pub fn select_subtitle_stream(&self) -> Option<&ProbeResultVideoStream> {

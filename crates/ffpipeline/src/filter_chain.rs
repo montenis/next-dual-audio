@@ -32,6 +32,7 @@ pub(crate) struct FilterChain {
     pub(crate) filters: Vec<PipelineFilter>,
     surfaces: SurfaceSet,
     audio_label: String,
+    audio_labels: Vec<String>,
     video_label: String,
     audio_complex_filter: String,
     video_complex_filter: String,
@@ -43,6 +44,7 @@ impl FilterChain {
             filters,
             surfaces: SurfaceSet::new(),
             audio_label: String::new(),
+            audio_labels: Vec::new(),
             video_label: String::new(),
             audio_complex_filter: String::new(),
             video_complex_filter: String::new(),
@@ -758,6 +760,7 @@ impl FilterChain {
             .map(|fused| PipelineFilter::Video(VideoFilter::VppAmf(fused)))
     }
 
+    #[allow(dead_code)]
     pub(crate) fn build(
         &mut self,
         audio_label: &str,
@@ -765,7 +768,23 @@ impl FilterChain {
         subtitle_label: Option<&String>,
         graphics_labels: &[Option<String>],
     ) {
-        self.audio_label = audio_label.to_owned();
+        self.build_audio_tracks(
+            &[audio_label.to_owned()],
+            video_label,
+            subtitle_label,
+            graphics_labels,
+        );
+    }
+
+    pub(crate) fn build_audio_tracks(
+        &mut self,
+        audio_labels: &[String],
+        video_label: &str,
+        subtitle_label: Option<&String>,
+        graphics_labels: &[Option<String>],
+    ) {
+        self.audio_label = audio_labels.first().cloned().unwrap_or_default();
+        self.audio_labels.clear();
         self.video_label = video_label.to_owned();
 
         self.audio_complex_filter.clear();
@@ -781,10 +800,6 @@ impl FilterChain {
             .count();
 
         if audio_filter_count > 0 {
-            let mut filter_chain = String::new();
-
-            filter_chain.push_str(&format!("[{}]", self.audio_label));
-
             let mut audio_chain: Vec<String> = Vec::new();
 
             for filter in self.filters.iter() {
@@ -795,12 +810,25 @@ impl FilterChain {
                 }
             }
 
-            filter_chain.push_str(&audio_chain.join(","));
+            let mut filter_chains = Vec::new();
+            for (index, input) in audio_labels.iter().enumerate() {
+                let output = if audio_labels.len() == 1 {
+                    String::from("a")
+                } else {
+                    format!("a{index}")
+                };
+                filter_chains.push(format!("[{input}]{}[{output}]", audio_chain.join(",")));
+                self.audio_labels.push(format!("[{output}]"));
+            }
+            self.audio_complex_filter = filter_chains.join(";");
+        } else {
+            self.audio_labels = audio_labels.to_vec();
+        }
 
-            self.audio_label = String::from("[a]");
-            filter_chain.push_str(&self.audio_label);
-
-            self.audio_complex_filter = filter_chain;
+        if audio_filter_count > 0 {
+            if let Some(first) = self.audio_labels.first() {
+                self.audio_label = first.clone();
+            }
         }
 
         let video_filter_count = self
@@ -893,8 +921,36 @@ impl FilterChain {
         self.video_complex_filter = video_filter_chains.join(";");
     }
 
+    #[allow(dead_code)]
     pub(crate) fn audio_label(&self) -> &str {
         &self.audio_label
+    }
+
+    pub(crate) fn audio_labels(&self) -> &[String] {
+        &self.audio_labels
+    }
+
+    pub(crate) fn split_audio_tracks(&mut self, tracks: u8) -> Vec<String> {
+        if tracks <= 1 {
+            return vec![self.audio_label.clone()];
+        }
+        let input = if self.audio_label.starts_with('[') {
+            self.audio_label.clone()
+        } else {
+            format!("[{}]", self.audio_label)
+        };
+        let split = format!(
+            "{}asplit={}[{}]",
+            input,
+            tracks,
+            (0..tracks)
+                .map(|i| format!("a{}", i))
+                .collect::<Vec<_>>()
+                .join("][")
+        );
+        self.audio_complex_filter.push(';');
+        self.audio_complex_filter.push_str(&split);
+        (0..tracks).map(|i| format!("[a{}]", i)).collect()
     }
 
     pub(crate) fn video_label(&self) -> &str {

@@ -1329,6 +1329,7 @@ pub fn build_input(
         start: OffsetDateTime::now_utc(),
         playout_offset: Duration::ZERO,
         audio_input: local_input(path, probe.clone(), duration),
+        audio_stream_indexes: Vec::new(),
         video_input: local_input(path, probe, duration),
         subtitle_input: None,
         graphics_inputs: watermark.into_iter().collect(),

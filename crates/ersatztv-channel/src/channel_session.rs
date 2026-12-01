@@ -773,6 +773,12 @@ impl ChannelSession {
                 probe_result: audio_probe_result.clone(),
                 stream_index: audio_index,
             },
+            audio_stream_indexes: self
+                .channel_config
+                .normalization
+                .audio
+                .stream_indexes
+                .clone(),
             video_input: ProbedInput {
                 input_source: video_input_source,
                 in_point: if video_probe_result.is_still_image() {
@@ -1952,6 +1958,7 @@ fn stream_output_settings(
                 })
         }),
         transcode: AudioTranscodeSettings {
+            tracks: audio_norm.tracks.unwrap_or(1),
             format: audio_norm.format.clone().into(),
             bitrate: audio_norm.bitrate_kbps.map(Kbps),
             buffer: audio_norm.buffer_kbps.map(Kbps),
@@ -2308,6 +2315,7 @@ mod tests {
             start,
             playout_offset: Duration::ZERO,
             audio_input: hinted_input(tracks.audio.as_ref(), duration),
+            audio_stream_indexes: Vec::new(),
             video_input: hinted_input(tracks.video.as_ref(), duration),
             subtitle_input: Some(hinted_input(tracks.subtitle.as_ref(), duration)),
             graphics_inputs: Vec::new(),

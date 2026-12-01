@@ -131,6 +131,7 @@ pub(crate) struct OutputContext {
     pub(crate) frame_rate: FrameRate,
     pub(crate) audio_codec: AudioCodec,
     pub(crate) audio_channels: Option<u32>,
+    pub(crate) audio_tracks: u8,
     pub(crate) video_encoder: VideoEncoder,
     pub(crate) pts_offset: Option<PtsOffset>,
     pub(crate) encoder_target: EncoderTarget,
@@ -673,7 +674,8 @@ impl Pipeline {
         let mut duration = input_settings.duration();
 
         let video_stream = input_settings.select_video_stream()?;
-        let audio_stream = input_settings.select_audio_stream()?;
+        let audio_streams = input_settings.select_audio_streams()?;
+        let audio_stream = audio_streams[0];
         let graphics_streams: Vec<_> = input_settings
             .graphics_inputs
             .iter()
@@ -829,6 +831,7 @@ impl Pipeline {
         let output_context = OutputContext {
             audio_codec,
             audio_channels: final_output_settings.audio.transcode.channels,
+            audio_tracks: final_output_settings.audio.transcode.tracks,
             video_encoder: video_encoder.clone(),
             pts_offset,
             frame_rate,
@@ -937,8 +940,9 @@ impl Pipeline {
         filters.push(pad);
         filters.push(PipelineFilter::Video(SetSarFilter.into()));
 
-        let mut inputs = vec![
-            PipelineInput::Audio {
+        let mut inputs: Vec<PipelineInput> = audio_streams
+            .iter()
+            .map(|audio_stream| PipelineInput::Audio {
                 input_source: input_settings.audio_input.input_source.to_owned(),
                 index: audio_stream.stream_index,
                 path: input_settings.audio_input.probe_result.path.to_owned(),
@@ -954,20 +958,20 @@ impl Pipeline {
                         .format_name
                         .as_deref(),
                 ),
+            })
+            .collect();
+        inputs.push(PipelineInput::Video {
+            input_source: input_settings.video_input.input_source.to_owned(),
+            index: video_stream.stream_index,
+            path: input_settings.video_input.probe_result.path.to_owned(),
+            seek: if is_still_image {
+                Duration::ZERO
+            } else {
+                video_seek
             },
-            PipelineInput::Video {
-                input_source: input_settings.video_input.input_source.to_owned(),
-                index: video_stream.stream_index,
-                path: input_settings.video_input.probe_result.path.to_owned(),
-                seek: if is_still_image {
-                    Duration::ZERO
-                } else {
-                    video_seek
-                },
-                realtime: final_output_settings.realtime && !final_output_settings.is_live,
-                decoder: video_decoder,
-            },
-        ];
+            realtime: final_output_settings.realtime && !final_output_settings.is_live,
+            decoder: video_decoder,
+        });
 
         match subtitle_burn {
             Some(SubtitleBurn::Image {
@@ -1702,7 +1706,7 @@ impl Pipeline {
     pub fn args(&self) -> ArgVec {
         let mut result: ArgVec = Vec::new();
 
-        let mut audio_label = String::from("0:a");
+        let mut audio_labels: Vec<String> = Vec::new();
         let mut video_label = String::from("0:v");
         let mut subtitle_label = None;
         let mut graphics_labels = vec![
@@ -1839,7 +1843,7 @@ impl Pipeline {
                             input_paths.len() - 1
                         }
                     };
-                    audio_label = format!("{}:{}", audio_input_index, index);
+                    audio_labels.push(format!("{}:{}", audio_input_index, index));
                 }
                 PipelineInput::Subtitle {
                     input_source,
@@ -1896,18 +1900,26 @@ impl Pipeline {
         }
 
         let mut filter_chain = self.filter_chain.to_owned();
-        filter_chain.build(
-            &audio_label,
+        if audio_labels.is_empty() {
+            audio_labels.push(String::from("0:a"));
+        }
+        filter_chain.build_audio_tracks(
+            &audio_labels,
             &video_label,
             subtitle_label.as_ref(),
             &graphics_labels,
         );
 
+        let mut output_audio_labels = filter_chain.audio_labels().to_vec();
+        if output_audio_labels.len() == 1 && self.output_context.audio_tracks > 1 {
+            output_audio_labels = filter_chain.split_audio_tracks(self.output_context.audio_tracks);
+        }
         result.extend(filter_chain.as_arg());
 
         result.extend(args!["-map", filter_chain.video_label().to_owned()]);
-        result.extend(args!["-map", filter_chain.audio_label().to_owned()]);
-
+        for label in output_audio_labels {
+            result.extend(args!["-map", label]);
+        }
         result.extend(
             self.output_options
                 .iter()
@@ -2142,6 +2154,7 @@ mod tests {
             start: time::OffsetDateTime::now_utc(),
             playout_offset: Duration::ZERO,
             audio_input: probed_input(probe_result.clone()),
+            audio_stream_indexes: Vec::new(),
             video_input: probed_input(probe_result),
             subtitle_input: None,
             graphics_inputs: Vec::new(),
@@ -2156,6 +2169,7 @@ mod tests {
             audio: crate::output_settings::AudioOutputSettings {
                 copy: None,
                 transcode: crate::output_settings::AudioTranscodeSettings {
+                    tracks: 1,
                     format: AudioFormat::Aac,
                     bitrate: Some(Kbps(320)),
                     buffer: Some(Kbps(640)),

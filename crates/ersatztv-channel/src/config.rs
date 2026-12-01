@@ -211,6 +211,12 @@ pub enum StreamMode {
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 pub struct AudioNormalizationConfig {
+    /// Number of output audio tracks. Defaults to one.
+    #[serde(default)]
+    pub tracks: Option<u8>,
+    /// Source audio stream indexes to emit, in output order.
+    #[serde(default)]
+    pub stream_indexes: Vec<u32>,
     /// Whether to transcode every item or copy items whose codec allows it.
     #[serde(default)]
     pub mode: StreamMode,

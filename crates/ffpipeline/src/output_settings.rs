@@ -162,6 +162,7 @@ pub struct AudioOutputSettings {
 
 #[derive(Debug)]
 pub struct AudioTranscodeSettings {
+    pub tracks: u8,
     pub format: AudioFormat,
     pub bitrate: Option<Kbps>,
     pub buffer: Option<Kbps>,
